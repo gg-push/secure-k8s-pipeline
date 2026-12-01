@@ -14,7 +14,7 @@ labels:
 
 images:
   - name: ghcr.io/gg-push/secure-k8s-pipeline
-    digest: sha256:e943eb89303ef88e72e4bc5befce8530b824a911dd824e563c9b298c3a12dba8
+    digest: sha256:c1ff7746f53085a21ada0c56e67c5aaabfd89f5d93bb4abe9ecc566e591c9ffc
 
 patches:
   - target:
