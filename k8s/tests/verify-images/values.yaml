@@ -1,0 +1,14 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+  - name: podinfo-prod
+    labels:
+      kubernetes.io/metadata.name: podinfo-prod
+  - name: podinfo-dev
+    labels:
+      kubernetes.io/metadata.name: podinfo-dev
+  - name: default
+    labels:
+      kubernetes.io/metadata.name: default

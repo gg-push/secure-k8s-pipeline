@@ -1,9 +1,19 @@
 # Ignore raw K8s secrets (Critical GitOps rule)
 *secret.yaml
 *secrets.yaml
+*secret.yml
+*secrets.yml
 # CRITICAL: Allow Sealed Secrets to be pushed to Git!
 !*sealed-secret.yaml
 !*sealed-secrets.yaml
+!*sealed-secret.yml
+!*sealed-secrets.yml
+
+# Private keys & certificates
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Env files
 .env
@@ -31,5 +41,11 @@ terraform-notes.md
 *.tfstate
 *.tfstate.backup
 *.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
 terraform/kubeconfig-*.yaml
 terraform/gitops-cluster-config
+
+# Rendered Kustomize validation output
+rendered/

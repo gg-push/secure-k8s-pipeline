@@ -1,0 +1,16 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: verify-podinfo-supply-chain-test
+policies:
+  - ../../cluster/verify-images-policy.yaml
+resources:
+  - resources.yaml
+variables: values.yaml
+results:
+  - policy: verify-podinfo-supply-chain
+    kind: Pod
+    resources:
+      - podinfo-prod/unsigned-pod-prod
+      - podinfo-dev/unsigned-pod-dev
+    result: fail

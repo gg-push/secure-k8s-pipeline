@@ -16,13 +16,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
   GO_VERSION: "1.26"
+  KUBECONFORM_VERSION: "v0.8.0"
+  KYVERNO_VERSION: "v1.20.0"
 
 jobs:
-  # Phase 1: Secret Scan, Go Vet, Tests & SAST
+  # Phase 1: Secret Scan, Shell Lint, Go Vet, Tests & SAST
   sast-and-test:
     runs-on: ubuntu-latest
     steps:
@@ -30,12 +36,16 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0 # Required for Gitleaks to scan history
+          persist-credentials: false
 
       - name: Secret Scanning (Gitleaks)
         if: ${{ !env.ACT }}
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint Shell Scripts (ShellCheck)
+        run: shellcheck -S warning scripts/*.sh
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -61,6 +71,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v4
@@ -68,13 +80,32 @@ jobs:
       - name: Validate Terraform
         run: |
           terraform -chdir=terraform fmt -check
-          terraform -chdir=terraform init -backend=false -input=false
+          terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
           terraform -chdir=terraform validate
 
-      - name: Validate Kustomize Overlays
+      - name: Render Kustomize Overlays
         run: |
-          kubectl kustomize k8s/overlays/dev > /dev/null
-          kubectl kustomize k8s/overlays/prod > /dev/null
+          mkdir -p rendered
+          kubectl kustomize k8s/overlays/dev > rendered/dev.yaml
+          kubectl kustomize k8s/overlays/prod > rendered/prod.yaml
+
+      - name: Validate Kubernetes Schemas (Kubeconform)
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin kubeconform
+          kubeconform \
+            -strict \
+            -summary \
+            -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered/dev.yaml rendered/prod.yaml k8s/cluster k8s/argocd-app.yaml
+
+      - name: Test Kyverno Policies
+        run: |
+          curl -fsSL "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin kyverno
+          kyverno test k8s/tests/verify-images --detailed-results
 
       - name: Run Checkov (IaC & K8s SAST)
         uses: bridgecrewio/checkov-action@v12.1347.0
@@ -83,19 +114,17 @@ jobs:
           config_file: .checkov.yml
           soft_fail: false
 
-  # Phase 2 & 3: Single-Build, Trivy SCA, Digest Push, SBOM & Cosign Attestation
-  build-scan-publish:
+  # Phase 2: Build Once & Trivy SCA Scan (Read-Only Permissions)
+  build-and-scan:
     needs: [sast-and-test, iac-and-manifests]
     runs-on: ubuntu-latest
-    outputs:
-      image_digest: ${{ steps.push.outputs.digest }}
     permissions:
       contents: read
-      packages: write
-      id-token: write # Required for Cosign keyless signing
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -120,8 +149,43 @@ jobs:
           vuln-type: "os,library"
           severity: "CRITICAL,HIGH"
 
-      - name: Log in to GitHub Container Registry
+      - name: Save Verified Image for Publish Job
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker save -o /tmp/podinfo-image.tar \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}" \
+            "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+
+      - name: Upload Image Archive Artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: podinfo-image
+          path: /tmp/podinfo-image.tar
+          retention-days: 1
+
+  # Phase 3: Publish Immutable Digest, SBOM, Keyless Cosign Sign & Verify (main only)
+  publish-and-sign:
+    needs: [build-and-scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      image_digest: ${{ steps.push.outputs.digest }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Required for Cosign keyless signing
+    steps:
+      - name: Download Verified Image Archive
+        uses: actions/download-artifact@v7
+        with:
+          name: podinfo-image
+          path: /tmp
+
+      - name: Load Verified Image
+        run: docker load -i /tmp/podinfo-image.tar
+
+      - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
@@ -129,7 +193,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push Verified Image & Capture Immutable Digest
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: push
         run: |
           IMAGE_SHA="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}"
@@ -140,7 +203,6 @@ jobs:
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Generate SPDX SBOM
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: anchore/sbom-action@v0
         with:
           image: ${{ steps.push.outputs.digest }}
@@ -149,44 +211,54 @@ jobs:
           registry-password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload SBOM Artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
         with:
           name: sbom-spdx
           path: sbom.spdx.json
 
       - name: Install Cosign
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: sigstore/cosign-installer@v4.1.3
 
       - name: Sign Immutable Image Digest (Zero Trust)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cosign sign --yes "${{ steps.push.outputs.digest }}"
 
       - name: Attest SPDX SBOM to Image Digest
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           cosign attest --yes \
             --predicate sbom.spdx.json \
             --type spdxjson \
             "${{ steps.push.outputs.digest }}"
 
+      - name: Verify Image Signature & SBOM Attestation
+        run: |
+          cosign verify \
+            --certificate-identity="https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+            "${{ steps.push.outputs.digest }}"
+
+          cosign verify-attestation \
+            --type spdxjson \
+            --certificate-identity="https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+            "${{ steps.push.outputs.digest }}" > /dev/null
+
   # Phase 4: Pin Signed Immutable Digest in GitOps Overlays
   update-gitops-digest:
-    needs: [build-scan-publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build-scan-publish.outputs.image_digest != ''
+    needs: [publish-and-sign]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.publish-and-sign.outputs.image_digest != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout Code
+        # persist-credentials stays true here so git push can authenticate with GITHUB_TOKEN
         uses: actions/checkout@v7
         with:
           ref: main
 
       - name: Pin Signed Immutable Digest in Kustomize Overlays
         env:
-          IMAGE_DIGEST: ${{ needs.build-scan-publish.outputs.image_digest }}
+          IMAGE_DIGEST: ${{ needs.publish-and-sign.outputs.image_digest }}
         run: |
           SHA_DIGEST="${IMAGE_DIGEST#*@}"
           sed -i -E "s|(digest: )sha256:[a-f0-9]+|\1${SHA_DIGEST}|" \
