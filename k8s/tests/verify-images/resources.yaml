@@ -27,3 +27,39 @@ spec:
   containers:
     - name: pause
       image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: signed-pod-prod
+  namespace: podinfo-prod
+spec:
+  containers:
+    - name: podinfo
+      image: ghcr.io/gg-push/secure-k8s-pipeline@sha256:e943eb89303ef88e72e4bc5befce8530b824a911dd824e563c9b298c3a12dba8
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unsigned-init-container-prod
+  namespace: podinfo-prod
+spec:
+  initContainers:
+    - name: init-pause
+      image: registry.k8s.io/pause:3.10
+  containers:
+    - name: podinfo
+      image: ghcr.io/gg-push/secure-k8s-pipeline@sha256:e943eb89303ef88e72e4bc5befce8530b824a911dd824e563c9b298c3a12dba8
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unsigned-ephemeral-container-prod
+  namespace: podinfo-prod
+spec:
+  containers:
+    - name: podinfo
+      image: ghcr.io/gg-push/secure-k8s-pipeline@sha256:e943eb89303ef88e72e4bc5befce8530b824a911dd824e563c9b298c3a12dba8
+  ephemeralContainers:
+    - name: debug-pause
+      image: registry.k8s.io/pause:3.10

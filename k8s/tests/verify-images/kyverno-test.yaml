@@ -11,6 +11,13 @@ results:
   - policy: verify-podinfo-supply-chain
     kind: Pod
     resources:
+      - podinfo-prod/signed-pod-prod
+    result: pass
+  - policy: verify-podinfo-supply-chain
+    kind: Pod
+    resources:
       - podinfo-prod/unsigned-pod-prod
       - podinfo-dev/unsigned-pod-dev
+      - podinfo-prod/unsigned-init-container-prod
+      - podinfo-prod/unsigned-ephemeral-container-prod
     result: fail
