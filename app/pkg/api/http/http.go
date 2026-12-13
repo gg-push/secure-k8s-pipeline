@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math/rand"
 	"net/http"
-	"time"
 
 	"github.com/stefanprodan/podinfo/pkg/version"
 	"go.opentelemetry.io/otel/codes"
@@ -20,23 +18,10 @@ import (
 // arbitrarily large body and exhaust process memory (and, for /store, disk).
 const maxRequestBodySize = 10 << 20 // 10 MiB
 
-func randomErrorMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rand.Seed(time.Now().Unix())
-		if rand.Int31n(3) == 0 {
-
-			errors := []int{http.StatusInternalServerError, http.StatusBadRequest, http.StatusConflict}
-			w.WriteHeader(errors[rand.Intn(len(errors))])
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func versionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("X-API-Version", version.VERSION)
-		r.Header.Set("X-API-Revision", version.REVISION)
+		w.Header().Set("X-API-Version", version.VERSION)
+		w.Header().Set("X-API-Revision", version.REVISION)
 
 		next.ServeHTTP(w, r)
 	})
@@ -90,7 +75,7 @@ func (s *Server) ErrorResponse(w http.ResponseWriter, r *http.Request, span trac
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(code)
 	w.Write(prettyJSON(body))
 }
 

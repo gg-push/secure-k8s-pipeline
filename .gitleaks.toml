@@ -6,7 +6,6 @@ description = "Dummy test JWT tokens and default local dev fallback in upstream 
 condition = "AND"
 paths = [
   '''^app/cmd/podinfo/main\.go$''',
-  '''^app/pkg/api/grpc/token_test\.go$''',
   '''^app/pkg/api/http/token_test\.go$''',
 ]
 regexes = [

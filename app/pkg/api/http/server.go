@@ -9,13 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gomodule/redigo/redis"
 	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/stefanprodan/podinfo/pkg/api/http/docs"
-	"github.com/stefanprodan/podinfo/pkg/fscache"
-	httpSwagger "github.com/swaggo/http-swagger"
-	"github.com/swaggo/swag"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
@@ -23,23 +18,9 @@ import (
 	"golang.org/x/net/http2/h2c"
 )
 
-// @title Podinfo API
-// @version 2.0
-// @description Go microservice template for Kubernetes.
-
-// @contact.name Source Code
-// @contact.url https://github.com/stefanprodan/podinfo
-
-// @license.name MIT License
-// @license.url https://github.com/stefanprodan/podinfo/blob/master/LICENSE
-
-// @BasePath /
-// @schemes http https
-
 var (
 	healthy int32
 	ready   int32
-	watcher *fscache.Watcher
 )
 
 type Config struct {
@@ -61,22 +42,15 @@ type Config struct {
 	PortMetrics           int           `mapstructure:"port-metrics"`
 	Hostname              string        `mapstructure:"hostname"`
 	H2C                   bool          `mapstructure:"h2c"`
-	RandomDelay           bool          `mapstructure:"random-delay"`
-	RandomDelayUnit       string        `mapstructure:"random-delay-unit"`
-	RandomDelayMin        int           `mapstructure:"random-delay-min"`
-	RandomDelayMax        int           `mapstructure:"random-delay-max"`
-	RandomError           bool          `mapstructure:"random-error"`
 	Unhealthy             bool          `mapstructure:"unhealthy"`
 	Unready               bool          `mapstructure:"unready"`
 	JWTSecret             string        `mapstructure:"jwt-secret"`
-	CacheServer           string        `mapstructure:"cache-server"`
 }
 
 type Server struct {
 	router         *mux.Router
 	logger         *zap.Logger
 	config         *Config
-	pool           *redis.Pool
 	handler        http.Handler
 	tracer         trace.Tracer
 	tracerProvider *sdktrace.TracerProvider
@@ -84,7 +58,6 @@ type Server struct {
 
 func NewServer(config *Config, logger *zap.Logger) (*Server, error) {
 	config.Prefix = normalizePrefix(config.Prefix)
-	docs.SwaggerInfo.BasePath = config.Prefix
 
 	srv := &Server{
 		router: mux.NewRouter(),
@@ -143,39 +116,15 @@ func (s *Server) registerHandlers() {
 	s.router.HandleFunc(s.prefixedPath("/version"), s.versionHandler).Methods("GET")
 	s.router.HandleFunc(s.prefixedPath("/echo"), s.echoHandler)
 	s.router.PathPrefix(s.prefixedPath("/echo/")).HandlerFunc(s.echoHandler)
-	s.router.HandleFunc(s.prefixedPath("/headers"), s.echoHeadersHandler).Methods("GET", "POST")
-	s.router.HandleFunc(s.prefixedPath("/delay/{wait:[0-9]+}"), s.delayHandler).Methods("GET").Name("delay")
 	s.router.HandleFunc(s.prefixedPath("/healthz"), s.healthzHandler).Methods("GET")
 	s.router.HandleFunc(s.prefixedPath("/readyz"), s.readyzHandler).Methods("GET")
-	s.router.HandleFunc(s.prefixedPath("/readyz/enable"), s.enableReadyHandler).Methods("POST")
-	s.router.HandleFunc(s.prefixedPath("/readyz/disable"), s.disableReadyHandler).Methods("POST")
-	s.router.HandleFunc(s.prefixedPath("/fault_injection/enable"), s.enableFaultInjectionHandler).Methods("POST")
-	s.router.HandleFunc(s.prefixedPath("/fault_injection/disable"), s.disableFaultInjectionHandler).Methods("POST")
-	s.router.HandleFunc(s.prefixedPath("/fault_injection/status"), s.faultInjectionStatusHandler).Methods("GET")
 	s.router.HandleFunc(s.prefixedPath("/status/{code:[0-9]+}"), s.statusHandler).Methods("GET", "POST", "PUT").Name("status")
-	s.router.HandleFunc(s.prefixedPath("/store"), s.storeWriteHandler).Methods("POST", "PUT")
-	s.router.HandleFunc(s.prefixedPath("/store/{hash}"), s.storeReadHandler).Methods("GET").Name("store")
-	s.router.HandleFunc(s.prefixedPath("/cache/{key}"), s.cacheWriteHandler).Methods("POST", "PUT")
-	s.router.HandleFunc(s.prefixedPath("/cache/{key}"), s.cacheDeleteHandler).Methods("DELETE")
-	s.router.HandleFunc(s.prefixedPath("/cache/{key}"), s.cacheReadHandler).Methods("GET").Name("cache")
 	s.router.HandleFunc(s.prefixedPath("/token"), s.tokenGenerateHandler).Methods("POST")
 	s.router.HandleFunc(s.prefixedPath("/token/validate"), s.tokenValidateHandler).Methods("GET")
 	s.router.HandleFunc(s.prefixedPath("/api/info"), s.infoHandler).Methods("GET")
 	s.router.HandleFunc(s.prefixedPath("/api/echo"), s.echoHandler)
 	s.router.PathPrefix(s.prefixedPath("/api/echo/")).HandlerFunc(s.echoHandler)
 	s.router.HandleFunc(s.prefixedPath("/ws/echo"), s.echoWsHandler)
-	s.router.HandleFunc(s.prefixedPath("/chunked"), s.chunkedHandler)
-	s.router.HandleFunc(s.prefixedPath("/chunked/{wait:[0-9]+}"), s.chunkedHandler)
-	s.router.PathPrefix(s.prefixedPath("/swagger/")).Handler(httpSwagger.Handler(
-		httpSwagger.URL(s.prefixedPath("/swagger/doc.json")),
-	))
-	s.router.HandleFunc(s.prefixedPath("/swagger.json"), func(w http.ResponseWriter, r *http.Request) {
-		doc, err := swag.ReadDoc()
-		if err != nil {
-			s.logger.Error("swagger error", zap.Error(err), zap.String("path", s.prefixedPath("/swagger.json")))
-		}
-		w.Write([]byte(doc))
-	})
 }
 
 func (s *Server) registerMiddlewares() {
@@ -186,14 +135,6 @@ func (s *Server) registerMiddlewares() {
 	httpLogger := NewLoggingMiddleware(s.logger)
 	s.router.Use(httpLogger.Handler)
 	s.router.Use(versionMiddleware)
-	s.router.Use(s.faultInjectionMiddleware)
-	if s.config.RandomDelay {
-		randomDelayer := NewRandomDelayMiddleware(s.config.RandomDelayMin, s.config.RandomDelayMax, s.config.RandomDelayUnit)
-		s.router.Use(randomDelayer.Handler)
-	}
-	if s.config.RandomError {
-		s.router.Use(randomErrorMiddleware)
-	}
 }
 
 func (s *Server) ListenAndServe() (*http.Server, *http.Server, *int32, *int32) {
@@ -212,10 +153,6 @@ func (s *Server) ListenAndServe() (*http.Server, *http.Server, *int32, *int32) {
 	}
 
 	//s.printRoutes()
-
-	// start redis connection pool
-	ticker := time.NewTicker(30 * time.Second)
-	s.startCachePool(ticker)
 
 	// create the http server
 	srv := s.startServer()

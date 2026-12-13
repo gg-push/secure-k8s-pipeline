@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"go.uber.org/zap"
 )
 
 // Index godoc
@@ -18,10 +20,11 @@ func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
 	_, span := s.tracer.Start(r.Context(), "indexHandler")
 	defer span.End()
 
-	tmpl, err := template.New("vue.html").ParseFiles(path.Join(s.config.UIPath, "vue.html"))
+	tmplPath := path.Join(s.config.UIPath, "vue.html")
+	tmpl, err := template.New("vue.html").ParseFiles(tmplPath)
 	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(path.Join(s.config.UIPath, "vue.html") + err.Error()))
+		s.logger.Error("failed to parse UI template", zap.String("path", tmplPath), zap.Error(err))
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
 
@@ -36,6 +39,7 @@ func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := tmpl.Execute(w, data); err != nil {
-		http.Error(w, path.Join(s.config.UIPath, "vue.html")+err.Error(), http.StatusInternalServerError)
+		s.logger.Error("failed to execute UI template", zap.String("path", tmplPath), zap.Error(err))
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 	}
 }

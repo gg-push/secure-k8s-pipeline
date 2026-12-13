@@ -76,36 +76,3 @@ func TestReadyzHandler_Ready(t *testing.T) {
 		t.Fatalf("got status %d, want %d", rr.Code, http.StatusOK)
 	}
 }
-
-func TestEnableReadyHandler(t *testing.T) {
-	srv := NewMockServer()
-	atomic.StoreInt32(&ready, 0)
-
-	req, _ := http.NewRequest("POST", "/readyz/enable", nil)
-	rr := httptest.NewRecorder()
-	http.HandlerFunc(srv.enableReadyHandler).ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusAccepted {
-		t.Fatalf("got status %d, want %d", rr.Code, http.StatusAccepted)
-	}
-	if atomic.LoadInt32(&ready) != 1 {
-		t.Error("ready flag not set to 1")
-	}
-	atomic.StoreInt32(&ready, 0)
-}
-
-func TestDisableReadyHandler(t *testing.T) {
-	srv := NewMockServer()
-	atomic.StoreInt32(&ready, 1)
-
-	req, _ := http.NewRequest("POST", "/readyz/disable", nil)
-	rr := httptest.NewRecorder()
-	http.HandlerFunc(srv.disableReadyHandler).ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusAccepted {
-		t.Fatalf("got status %d, want %d", rr.Code, http.StatusAccepted)
-	}
-	if atomic.LoadInt32(&ready) != 0 {
-		t.Error("ready flag not set to 0")
-	}
-}

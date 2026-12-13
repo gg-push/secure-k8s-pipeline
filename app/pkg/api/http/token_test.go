@@ -87,6 +87,9 @@ func TestTokenValidateHandler(t *testing.T) {
 		rr := httptest.NewRecorder()
 		http.HandlerFunc(srv.tokenValidateHandler).ServeHTTP(rr, req)
 
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("got status %d, want %d", rr.Code, http.StatusUnauthorized)
+		}
 		if !strings.Contains(rr.Body.String(), "authorization bearer header required") {
 			t.Errorf("unexpected body: %s", rr.Body.String())
 		}
@@ -98,6 +101,9 @@ func TestTokenValidateHandler(t *testing.T) {
 		rr := httptest.NewRecorder()
 		http.HandlerFunc(srv.tokenValidateHandler).ServeHTTP(rr, req)
 
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("got status %d, want %d", rr.Code, http.StatusUnauthorized)
+		}
 		if !strings.Contains(rr.Body.String(), "authorization bearer header required") {
 			t.Errorf("unexpected body: %s", rr.Body.String())
 		}
@@ -109,8 +115,8 @@ func TestTokenValidateHandler(t *testing.T) {
 		rr := httptest.NewRecorder()
 		http.HandlerFunc(srv.tokenValidateHandler).ServeHTTP(rr, req)
 
-		if rr.Code != http.StatusOK {
-			t.Fatalf("got status %d", rr.Code)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("got status %d, want %d", rr.Code, http.StatusUnauthorized)
 		}
 	})
 
@@ -123,6 +129,9 @@ func TestTokenValidateHandler(t *testing.T) {
 		rr := httptest.NewRecorder()
 		http.HandlerFunc(otherSrv.tokenValidateHandler).ServeHTTP(rr, req)
 
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("got status %d, want %d", rr.Code, http.StatusUnauthorized)
+		}
 		if !strings.Contains(rr.Body.String(), "signature is invalid") {
 			t.Errorf("expected signature error, got: %s", rr.Body.String())
 		}

@@ -6,17 +6,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gomodule/redigo/redis"
 	"github.com/spf13/viper"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.uber.org/zap"
-	"google.golang.org/grpc"
 )
 
 type Shutdown struct {
 	logger                *zap.Logger
-	pool                  *redis.Pool
 	tracerProvider        *sdktrace.TracerProvider
 	loggerProvider        *sdklog.LoggerProvider
 	serverShutdownTimeout time.Duration
@@ -35,7 +32,7 @@ func NewShutdown(serverShutdownTimeout time.Duration, logger *zap.Logger) (*Shut
 	return srv, nil
 }
 
-func (s *Shutdown) Graceful(stopCh <-chan struct{}, httpServer *http.Server, httpsServer *http.Server, grpcServer *grpc.Server, healthy *int32, ready *int32) {
+func (s *Shutdown) Graceful(stopCh <-chan struct{}, httpServer *http.Server, httpsServer *http.Server, healthy *int32, ready *int32) {
 	ctx := context.Background()
 
 	// wait for SIGTERM or SIGINT
@@ -46,11 +43,6 @@ func (s *Shutdown) Graceful(stopCh <-chan struct{}, httpServer *http.Server, htt
 	// all calls to /healthz and /readyz will fail from now on
 	atomic.StoreInt32(healthy, 0)
 	atomic.StoreInt32(ready, 0)
-
-	// close cache pool
-	if s.pool != nil {
-		_ = s.pool.Close()
-	}
 
 	s.logger.Info("Shutting down HTTP/HTTPS server", zap.Duration("timeout", s.serverShutdownTimeout))
 
@@ -73,12 +65,6 @@ func (s *Shutdown) Graceful(stopCh <-chan struct{}, httpServer *http.Server, htt
 		if err := s.loggerProvider.Shutdown(ctx); err != nil {
 			s.logger.Warn("stopping logger provider", zap.Error(err))
 		}
-	}
-
-	// determine if the GRPC was started
-	if grpcServer != nil {
-		s.logger.Info("Shutting down GRPC server", zap.Duration("timeout", s.serverShutdownTimeout))
-		grpcServer.GracefulStop()
 	}
 
 	// determine if the http server was started

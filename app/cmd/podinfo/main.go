@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,11 +20,9 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
-	"github.com/stefanprodan/podinfo/pkg/api/grpc"
 	"github.com/stefanprodan/podinfo/pkg/api/http"
 	"github.com/stefanprodan/podinfo/pkg/signals"
 	"github.com/stefanprodan/podinfo/pkg/version"
-	go_grpc "google.golang.org/grpc"
 )
 
 func main() {
@@ -34,8 +33,6 @@ func main() {
 	fs.Int("port", 9898, "HTTP port to bind service to")
 	fs.Int("secure-port", 0, "HTTPS port")
 	fs.Int("port-metrics", 0, "metrics port")
-	fs.Int("grpc-port", 0, "gRPC port")
-	fs.String("grpc-service-name", "podinfo", "gPRC service name")
 	fs.String("level", "info", "log level debug, info, warn, error, fatal or panic")
 	fs.StringSlice("backend-url", []string{}, "backend service URL")
 	fs.Duration("http-client-timeout", 2*time.Minute, "client timeout duration")
@@ -50,16 +47,8 @@ func main() {
 	fs.String("ui-color", "#34577c", "UI color")
 	fs.String("ui-message", fmt.Sprintf("greetings from podinfo v%v", version.VERSION), "UI message")
 	fs.Bool("h2c", false, "allow upgrading to H2C")
-	fs.Bool("random-delay", false, "between 0 and 5 seconds random delay by default")
-	fs.String("random-delay-unit", "s", "either s(seconds) or ms(milliseconds")
-	fs.Int("random-delay-min", 0, "min for random delay: 0 by default")
-	fs.Int("random-delay-max", 5, "max for random delay: 5 by default")
-	fs.Bool("random-error", false, "1/3 chances of a random response error")
 	fs.Bool("unhealthy", false, "when set, healthy state is never reached")
 	fs.Bool("unready", false, "when set, ready state is never reached")
-	fs.Int("stress-cpu", 0, "number of CPU cores with 100 load")
-	fs.Int("stress-memory", 0, "MB of data to load into memory")
-	fs.String("cache-server", "", "Redis address in the format 'tcp://<host>:<port>'")
 	fs.String("otel-service-name", "", "service name for OpenTelemetry, when not set tracing and log export are disabled")
 
 	versionFlag := fs.BoolP("version", "v", false, "get version number")
@@ -91,13 +80,18 @@ func main() {
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.AutomaticEnv()
 
-	// load config from file
-	if _, fileErr := os.Stat(filepath.Join(viper.GetString("config-path"), viper.GetString("config"))); fileErr == nil {
-		viper.SetConfigName(strings.Split(viper.GetString("config"), ".")[0])
-		viper.AddConfigPath(viper.GetString("config-path"))
-		if readErr := viper.ReadInConfig(); readErr != nil {
-			fmt.Printf("Error reading config file, %v\n", readErr)
+	// load config from file if present; fail closed if an existing file cannot be read/parsed
+	cfgPath := viper.GetString("config-path")
+	cfgFile := viper.GetString("config")
+	cfgLoaded, cfgErr := loadConfigFile(viper.GetViper(), cfgPath, cfgFile)
+	if cfgErr != nil {
+		if bootLogger, logErr := initZap("info", nil); logErr == nil {
+			bootLogger.Error("failed to load config file", zap.Error(cfgErr))
+			_ = bootLogger.Sync()
+		} else {
+			fmt.Fprintf(os.Stderr, "Error loading config file: %v\n", cfgErr)
 		}
+		os.Exit(1)
 	}
 
 	// initialize OTel log provider if service name is set
@@ -116,8 +110,11 @@ func main() {
 	stdLog := zap.RedirectStdLog(logger)
 	defer stdLog()
 
-	// start stress tests if any
-	beginStressTest(viper.GetInt("stress-cpu"), viper.GetInt("stress-memory"), logger)
+	if !cfgLoaded && cfgFile != "" {
+		logger.Info("optional config file not found; continuing without file config",
+			zap.String("path", filepath.Join(cfgPath, cfgFile)),
+		)
+	}
 
 	// validate port
 	if _, err := strconv.Atoi(viper.GetString("port")); err != nil {
@@ -129,35 +126,6 @@ func main() {
 	if _, err := strconv.Atoi(viper.GetString("secure-port")); err != nil {
 		securePort, _ := fs.GetInt("secure-port")
 		viper.Set("secure-port", strconv.Itoa(securePort))
-	}
-
-	// validate random delay options
-	if viper.GetInt("random-delay-max") < viper.GetInt("random-delay-min") {
-		logger.Panic("`--random-delay-max` should be greater than `--random-delay-min`")
-	}
-
-	switch delayUnit := viper.GetString("random-delay-unit"); delayUnit {
-	case
-		"s",
-		"ms":
-		break
-	default:
-		logger.Panic("`random-delay-unit` accepted values are: s|ms")
-	}
-
-	// load gRPC server config
-	var grpcCfg grpc.Config
-	if err := viper.Unmarshal(&grpcCfg); err != nil {
-		logger.Panic("config unmarshal failed", zap.Error(err))
-	}
-
-	// start gRPC server
-	var grpcServer *go_grpc.Server
-	if grpcCfg.Port > 0 {
-		grpcSrv, _ := grpc.NewServer(&grpcCfg, logger)
-		//grpcinfoSrv, _ := grpc.NewInfoServer(&grpcCfg)
-
-		grpcServer = grpcSrv.ListenAndServe()
 	}
 
 	// load HTTP server config
@@ -181,7 +149,25 @@ func main() {
 	stopCh := signals.SetupSignalHandler()
 	sd, _ := signals.NewShutdown(srvCfg.ServerShutdownTimeout, logger)
 	sd.SetLoggerProvider(loggerProvider)
-	sd.Graceful(stopCh, httpServer, httpsServer, grpcServer, healthy, ready)
+	sd.Graceful(stopCh, httpServer, httpsServer, healthy, ready)
+}
+
+func loadConfigFile(v *viper.Viper, cfgPath, cfgFile string) (bool, error) {
+	if cfgFile == "" {
+		return false, nil
+	}
+	fullPath := filepath.Join(cfgPath, cfgFile)
+	if _, err := os.Stat(fullPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat config file %s: %w", fullPath, err)
+	}
+	v.SetConfigFile(fullPath)
+	if err := v.ReadInConfig(); err != nil {
+		return false, fmt.Errorf("read config file %s: %w", fullPath, err)
+	}
+	return true, nil
 }
 
 func initLoggerProvider(ctx context.Context, serviceName string) (*sdklog.LoggerProvider, error) {
@@ -261,46 +247,4 @@ func initZap(logLevel string, loggerProvider *sdklog.LoggerProvider) (*zap.Logge
 	}
 
 	return logger, nil
-}
-
-var stressMemoryPayload []byte
-
-func beginStressTest(cpus int, mem int, logger *zap.Logger) {
-	done := make(chan int)
-	if cpus > 0 {
-		logger.Info("starting CPU stress", zap.Int("cores", cpus))
-		for i := 0; i < cpus; i++ {
-			go func() {
-				for {
-					select {
-					case <-done:
-						return
-					default:
-
-					}
-				}
-			}()
-		}
-	}
-
-	if mem > 0 {
-		path := "/tmp/podinfo.data"
-		f, err := os.Create(path)
-
-		if err != nil {
-			logger.Error("memory stress failed", zap.Error(err))
-		}
-
-		if err := f.Truncate(1000000 * int64(mem)); err != nil {
-			logger.Error("memory stress failed", zap.Error(err))
-		}
-
-		stressMemoryPayload, err = os.ReadFile(path)
-		f.Close()
-		os.Remove(path)
-		if err != nil {
-			logger.Error("memory stress failed", zap.Error(err))
-		}
-		logger.Info("starting MEMORY stress", zap.Int("memory", len(stressMemoryPayload)))
-	}
 }
