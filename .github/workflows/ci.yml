@@ -124,7 +124,7 @@ jobs:
           kyverno test k8s/tests/verify-images --detailed-results
 
       - name: Run Checkov (IaC & K8s SAST)
-        uses: bridgecrewio/checkov-action@99bb2caf247dfd9f03cf984373bc6043d4e32ebf # v12.1347.0
+        uses: bridgecrewio/checkov-action@fbad74212186c2f7e34d7c9ca11520926da12d14 # v12.3150.0
         with:
           directory: .
           config_file: .checkov.yml
