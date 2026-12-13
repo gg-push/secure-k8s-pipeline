@@ -21,3 +21,8 @@ results:
       - podinfo-prod/unsigned-init-container-prod
       - podinfo-prod/unsigned-ephemeral-container-prod
     result: fail
+  - policy: verify-podinfo-supply-chain
+    kind: Pod
+    resources:
+      - default/unscoped-pod-default
+    result: skip

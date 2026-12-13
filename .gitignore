@@ -26,12 +26,11 @@
 # Personal Notes
 plan.md
 *-notes.md
-github-notes.md
-terraform-notes.md
 
 # Ignore Go build artifacts
 /app/podinfo
 /app/**/*.test
+coverage.out
 
 # OS files
 .DS_Store
@@ -45,7 +44,10 @@ terraform-notes.md
 *.auto.tfvars
 *.auto.tfvars.json
 terraform/kubeconfig-*.yaml
-terraform/gitops-cluster-config
+
+# Generated SBOM & Terraform plans
+*.spdx.json
+*.tfplan
 
 # Rendered Kustomize validation output
 rendered/
