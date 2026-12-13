@@ -13,9 +13,46 @@ spec:
   rules:
     - matches:
         - path:
-            type: PathPrefix
+            type: Exact
             value: /
+          method: GET
+        - path:
+            type: Exact
+            value: /api/info
+          method: GET
+        - path:
+            type: PathPrefix
+            value: /api/echo
+          method: POST
+        - path:
+            type: PathPrefix
+            value: /api/echo
+          method: PUT
+        - path:
+            type: Exact
+            value: /version
+          method: GET
+        - path:
+            type: Exact
+            value: /token
+          method: POST
+        - path:
+            type: Exact
+            value: /token/validate
+          method: GET
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: X-Content-Type-Options
+                value: nosniff
+              - name: X-Frame-Options
+                value: DENY
+              - name: Referrer-Policy
+                value: no-referrer
+      timeouts:
+        request: 15s
+        backendRequest: 10s
       backendRefs:
         - name: podinfo
           port: 80
-          weight: 100

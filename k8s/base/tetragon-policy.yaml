@@ -1,25 +1,12 @@
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicyNamespaced
 metadata:
-  name: block-sensitive-files
+  name: restrict-podinfo-exec
 spec:
   podSelector:
     matchLabels:
       app: podinfo
   kprobes:
-    - call: "security_file_open"
-      syscall: false
-      args:
-        - index: 0
-          type: "file"
-      selectors:
-        - matchArgs:
-            - index: 0
-              operator: "Equal"
-              values:
-                - "/etc/shadow"
-          matchActions:
-            - action: Sigkill
     - call: "security_bprm_check"
       syscall: false
       args:

@@ -6,6 +6,11 @@ metadata:
     app: podinfo
 spec:
   replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: podinfo
@@ -15,11 +20,18 @@ spec:
         app: podinfo
     spec:
       automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: podinfo
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -29,6 +41,7 @@ spec:
           args:
             - --config-path=/etc/podinfo/secrets
             - --config=config.yaml
+            - --port-metrics=9797
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -39,11 +52,10 @@ spec:
             - name: http
               containerPort: 9898
               protocol: TCP
+            - name: metrics
+              containerPort: 9797
+              protocol: TCP
           volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-            - name: data
-              mountPath: /data
             - name: secrets
               mountPath: /etc/podinfo/secrets
               readOnly: true
@@ -51,28 +63,32 @@ spec:
             requests:
               cpu: 10m
               memory: 32Mi
+              ephemeral-storage: 16Mi
             limits:
               cpu: 100m
               memory: 128Mi
+              ephemeral-storage: 64Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 15
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
-            initialDelaySeconds: 5
+            initialDelaySeconds: 2
             periodSeconds: 10
           readinessProbe:
             httpGet:
               path: /readyz
               port: http
-            initialDelaySeconds: 5
+            initialDelaySeconds: 1
             periodSeconds: 10
       volumes:
-        - name: tmp
-          emptyDir: {}
-        - name: data
-          emptyDir: {}
         - name: secrets
           secret:
             secretName: podinfo-secrets
-            defaultMode: 256
+            defaultMode: 288
             optional: true

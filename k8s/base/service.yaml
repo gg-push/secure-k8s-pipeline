@@ -9,5 +9,9 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+    - name: metrics
+      port: 9797
+      targetPort: metrics
+      protocol: TCP
   selector:
     app: podinfo
