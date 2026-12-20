@@ -1,5 +1,5 @@
 # Stage 1: Builder
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 RUN apk add --no-cache ca-certificates && \
     printf 'podinfo:x:10001:10001::/:/sbin/nologin\n' > /etc/passwd.podinfo && \
